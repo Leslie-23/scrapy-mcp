@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scrape results</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1d1d1f; --muted: #6e6e73; --line: #e5e5ea;
+    --chip: #f2f2f7; --accent: #0a66c2; --err: #c62828;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #1c1c1e; --fg: #f2f2f7; --muted: #a1a1a6; --line: #38383a;
+      --chip: #2c2c2e; --accent: #64a8ff; --err: #ff6b6b;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #1c1c1e; --fg: #f2f2f7; --muted: #a1a1a6; --line: #38383a;
+    --chip: #2c2c2e; --accent: #64a8ff; --err: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  h1 { font-size: 16px; margin: 0 0 2px; }
+  h2 { font-size: 13px; margin: 16px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  a { color: var(--accent); text-decoration: none; word-break: break-all; }
+  a:hover { text-decoration: underline; }
+  .meta { color: var(--muted); font-size: 12px; }
+  .text { max-height: 180px; overflow: auto; white-space: pre-wrap; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .chip { display: inline-block; background: var(--chip); border-radius: 999px; padding: 1px 8px; font-size: 12px; margin-left: 6px; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin: 2px 0; }
+  .pages { list-style: none; padding: 0; }
+  .pages li { border-top: 1px solid var(--line); padding: 8px 0; }
+  .pages li:first-child { border-top: 0; }
+  .snippet { color: var(--muted); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  table { border-collapse: collapse; width: 100%; }
+  td { border-top: 1px solid var(--line); padding: 4px 6px; vertical-align: top; word-break: break-word; }
+  td.n { color: var(--muted); width: 2.5em; text-align: right; }
+  .scroll { max-height: 240px; overflow: auto; }
+  .empty, .error { color: var(--muted); }
+  .error { color: var(--err); }
+</style>
+</head>
+<body>
+<div id="root"><p class="empty">Waiting for results…</p></div>
+<script>
+  const root = document.getElementById("root");
+
+  // --- MCP Apps bridge: JSON-RPC over postMessage with the host (ChatGPT) ---
+  let rpcId = 0;
+  const pending = new Map();
+  const post = (msg) => window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+  const rpcNotify = (method, params) => post({ method, params });
+  const rpcRequest = (method, params) => new Promise((resolve, reject) => {
+    const id = ++rpcId;
+    pending.set(id, { resolve, reject });
+    post({ id, method, params });
+  });
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (typeof msg.id === "number" && !msg.method) {
+      const p = pending.get(msg.id);
+      if (!p) return;
+      pending.delete(msg.id);
+      msg.error ? p.reject(msg.error) : p.resolve(msg.result);
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-result") render(msg.params);
+    if (msg.method === "ui/notifications/host-context-changed") applyHostContext(msg.params);
+  });
+
+  function applyHostContext(ctx) {
+    if (ctx && (ctx.theme === "light" || ctx.theme === "dark")) {
+      document.documentElement.dataset.theme = ctx.theme;
+    }
+  }
+
+  function openLink(url) {
+    rpcRequest("ui/open-link", { url }).catch(() => window.open(url, "_blank", "noopener"));
+  }
+
+  // --- Rendering ---
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const link = (url, label) => `<a href="${esc(url)}" data-url="${esc(url)}">${esc(label ?? url)}</a>`;
+
+  function renderPage(d) {
+    return `
+      <h1>${esc(d.title || d.url)}</h1>
+      <div class="meta">${link(d.url)} <span class="chip">HTTP ${esc(d.status)}</span></div>
+      ${d.meta_description ? `<p>${esc(d.meta_description)}</p>` : ""}
+      <h2>Text${d.truncated ? " (truncated)" : ""}</h2>
+      <div class="text">${esc(d.text) || '<span class="empty">No text found.</span>'}</div>
+      <h2>Links <span class="chip">${d.links.length}</span></h2>
+      <div class="scroll"><ul>${d.links.map((u) => `<li>${link(u)}</li>`).join("")}</ul></div>`;
+  }
+
+  function renderExtract(d) {
+    const sections = Object.entries(d.results).map(([name, values]) => {
+      if (!Array.isArray(values)) {
+        return `<h2>${esc(name)}</h2><p class="error">${esc(values.error)}</p>`;
+      }
+      const rows = values.map((v, i) => `<tr><td class="n">${i + 1}</td><td>${esc(v)}</td></tr>`).join("");
+      return `<h2>${esc(name)} <span class="chip">${values.length}</span></h2>
+        ${values.length ? `<div class="scroll"><table>${rows}</table></div>` : '<p class="empty">No matches.</p>'}`;
+    }).join("");
+    return `<h1>Extracted data</h1><div class="meta">${link(d.url)} <span class="chip">HTTP ${esc(d.status)}</span></div>${sections}`;
+  }
+
+  function renderCrawl(d) {
+    const items = d.pages.map((p) => `
+      <li>${link(p.url, p.title || p.url)}
+        <div class="meta">${esc(p.url)}</div>
+        <div class="snippet">${esc(p.text_snippet)}</div></li>`).join("");
+    return `<h1>Crawl results <span class="chip">${d.pages.length} pages</span></h1>
+      <div class="meta">Started at ${link(d.start_url)}</div>
+      <ul class="pages">${items}</ul>`;
+  }
+
+  function render(result) {
+    const d = result && result.structuredContent;
+    if (!d) {
+      const text = result && result.content && result.content.find((c) => c.type === "text");
+      root.innerHTML = `<p class="${result && result.isError ? "error" : "empty"}">${esc(text ? text.text : "No results.")}</p>`;
+      return;
+    }
+    const renderers = { page: renderPage, extract: renderExtract, crawl: renderCrawl };
+    root.innerHTML = (renderers[d.kind] || (() => "<p class=\"empty\">Unknown result.</p>"))(d);
+    rpcNotify("ui/notifications/size-changed", { height: document.documentElement.scrollHeight });
+  }
+
+  root.addEventListener("click", (e) => {
+    const a = e.target.closest("a[data-url]");
+    if (!a) return;
+    e.preventDefault();
+    openLink(a.dataset.url);
+  });
+
+  rpcRequest("ui/initialize", {
+    appInfo: { name: "scrapy-mcp-results", version: "0.1.0" },
+    appCapabilities: {},
+    protocolVersion: "2026-01-26",
+  }).then((res) => {
+    applyHostContext(res && res.hostContext);
+    rpcNotify("ui/notifications/initialized", {});
+  }).catch(() => {});
+</script>
+</body>
+</html>

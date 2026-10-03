@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: scrapy-mcp
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      # Secret path segment: the MCP endpoint is served at /mcp/<MCP_AUTH_TOKEN>.
+      - key: MCP_AUTH_TOKEN
+        generateValue: true
+      - key: SCRAPY_MCP_MAX_CONCURRENT
+        value: "2"
