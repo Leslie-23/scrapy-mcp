@@ -1,0 +1,6 @@
+# Copy to ~/proxy/conf/sites/scrapy.caddy on the server, then: docker exec caddy caddy reload --config /etc/caddy/Caddyfile
+# The MCP endpoint is /mcp/<MCP_AUTH_TOKEN>: the token is the path, so nothing else is exposed.
+scrapy.leslieajayi.com {
+	encode gzip
+	reverse_proxy scrapy-mcp:8000
+}

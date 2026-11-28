@@ -1,0 +1,19 @@
+# scrapy-mcp on the shared server. Joins the external "proxy" network (Caddy).
+# Secrets live in .env next to this file (never committed): MCP_AUTH_TOKEN, SCRAPY_MCP_MAX_CONCURRENT
+services:
+  scrapy-mcp:
+    build: .
+    container_name: scrapy-mcp
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    env_file: .env
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 6s
+      start_period: 15s
+    networks: [proxy]
+networks:
+  proxy:
+    external: true
